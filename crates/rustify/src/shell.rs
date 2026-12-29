@@ -285,45 +285,85 @@ impl Desk {
         self.lab_keys(ctx);
         let show_news = self.begin(ctx);
         self.apply_look(ctx);
-        if css::spotify() {
-            let all = ctx.screen;
-            ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
-            self.theme_picture(ctx);
-            self.spotify_layout(ctx)
-        } else if css::apple() {
-            self.apple_layout(ctx)
-        } else {
+        #[cfg(target_os = "android")]
+        {
             if let Some(picked) = self.gif_bg.poll_picker(ctx) {
                 self.set_gif_background(ctx, picked);
             }
-            let wants_gif = css::glass_gif() && self.extra.theme_choice("background") == "GIF / Image";
-            if wants_gif {
-                let drew = self.gif_bg.draw(
-                    ctx,
-                    self.extra.theme_string("gif-file"),
-                    self.extra.theme_switch("gif-animate"),
-                    self.extra.theme_number("gif-speed"),
-                    self.extra.theme_number("gif-blur"),
-                    self.extra.theme_number("gif-sharpness"),
-                    self.extra.theme_number("gif-dim"),
-                );
-                if !drew {
-                    self.backdrop(ctx, g);
-                }
+            if css::spotify() {
+                let all = ctx.screen;
+                ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
+                self.theme_picture(ctx);
             } else {
-                if !css::glass_gif() {
-                    self.gif_bg.release_gpu(ctx);
-                }
-                self.backdrop(ctx, g);
-                if self.extra.theme_choice("background") == "From the theme" {
-                    self.theme_picture(ctx)
+                let wants_gif = css::glass_gif() && self.extra.theme_choice("background") == "GIF / Image";
+                if wants_gif {
+                    let drew = self.gif_bg.draw(
+                        ctx,
+                        self.extra.theme_string("gif-file"),
+                        self.extra.theme_switch("gif-animate"),
+                        self.extra.theme_number("gif-speed"),
+                        self.extra.theme_number("gif-blur"),
+                        self.extra.theme_number("gif-sharpness"),
+                        self.extra.theme_number("gif-dim"),
+                    );
+                    if !drew {
+                        self.backdrop(ctx, g);
+                    }
+                } else {
+                    if !css::glass_gif() {
+                        self.gif_bg.release_gpu(ctx);
+                    }
+                    self.backdrop(ctx, g);
+                    if self.extra.theme_choice("background") == "From the theme" {
+                        self.theme_picture(ctx)
+                    }
                 }
             }
-            self.layout(ctx)
+            self.mobile_layout(ctx);
+            self.overlays(ctx, show_news);
         }
-        self.overlays(ctx, show_news);
-        #[cfg(feature = "lab")]
-        self.tuner(ctx);
+        #[cfg(not(target_os = "android"))]
+        {
+            if css::spotify() {
+                let all = ctx.screen;
+                ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
+                self.theme_picture(ctx);
+                self.spotify_layout(ctx)
+            } else if css::apple() {
+                self.apple_layout(ctx)
+            } else {
+                if let Some(picked) = self.gif_bg.poll_picker(ctx) {
+                    self.set_gif_background(ctx, picked);
+                }
+                let wants_gif = css::glass_gif() && self.extra.theme_choice("background") == "GIF / Image";
+                if wants_gif {
+                    let drew = self.gif_bg.draw(
+                        ctx,
+                        self.extra.theme_string("gif-file"),
+                        self.extra.theme_switch("gif-animate"),
+                        self.extra.theme_number("gif-speed"),
+                        self.extra.theme_number("gif-blur"),
+                        self.extra.theme_number("gif-sharpness"),
+                        self.extra.theme_number("gif-dim"),
+                    );
+                    if !drew {
+                        self.backdrop(ctx, g);
+                    }
+                } else {
+                    if !css::glass_gif() {
+                        self.gif_bg.release_gpu(ctx);
+                    }
+                    self.backdrop(ctx, g);
+                    if self.extra.theme_choice("background") == "From the theme" {
+                        self.theme_picture(ctx)
+                    }
+                }
+                self.layout(ctx)
+            }
+            self.overlays(ctx, show_news);
+            #[cfg(feature = "lab")]
+            self.tuner(ctx);
+        }
     }
     fn layout(&mut self, ctx: &mut Context) {
         self.drop_pane(ctx);

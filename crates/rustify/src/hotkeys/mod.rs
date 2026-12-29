@@ -10,6 +10,22 @@ mod linux;
 mod macos;
 #[cfg(windows)]
 mod windows;
+#[cfg(target_os = "android")]
+mod imp {
+    use super::{Keys, Report};
+    pub struct Listener;
+    impl Listener {
+        pub fn configure(&self) -> bool {
+            false
+        }
+    }
+    pub fn start(_keys: Keys, _report: Report) -> Option<Listener> {
+        None
+    }
+    pub fn kept_by_desktop() -> bool {
+        false
+    }
+}
 
 #[cfg(target_os = "linux")]
 use linux as imp;

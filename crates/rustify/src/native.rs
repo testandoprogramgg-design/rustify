@@ -45,7 +45,7 @@ fn printed(out: &[u8]) -> Option<String> {
     (!path.is_empty()).then(|| path.to_owned())
 }
 
-#[cfg(all(not(windows), not(target_os = "macos")))]
+#[cfg(all(not(windows), not(target_os = "macos"), not(target_os = "android")))]
 fn dialog(zenity: &[&str], kdialog: &[&str]) -> Option<String> {
     for (bin, args) in [("zenity", zenity), ("kdialog", kdialog)] {
         let Ok(out) = std::process::Command::new(bin).args(args).output() else {
@@ -61,9 +61,14 @@ fn dialog(zenity: &[&str], kdialog: &[&str]) -> Option<String> {
     None
 }
 
-#[cfg(all(not(windows), not(target_os = "macos")))]
+#[cfg(all(not(windows), not(target_os = "macos"), not(target_os = "android")))]
 pub fn pick_folder() -> Option<String> {
     dialog(&["--file-selection", "--directory"], &["--getexistingdirectory", "."])
+}
+
+#[cfg(target_os = "android")]
+pub fn pick_folder() -> Option<String> {
+    None
 }
 
 #[cfg(target_os = "macos")]
@@ -213,7 +218,7 @@ pub fn pick_image() -> Option<String> {
     .flatten()
 }
 
-#[cfg(all(not(windows), not(target_os = "macos")))]
+#[cfg(all(not(windows), not(target_os = "macos"), not(target_os = "android")))]
 pub fn pick_background_media() -> Option<String> {
     dialog(
         &["--file-selection", "--file-filter=GIF & Images | *.gif *.png *.jpg *.jpeg *.webp"],
@@ -221,12 +226,22 @@ pub fn pick_background_media() -> Option<String> {
     )
 }
 
-#[cfg(all(not(windows), not(target_os = "macos")))]
+#[cfg(all(not(windows), not(target_os = "macos"), not(target_os = "android")))]
 pub fn pick_image() -> Option<String> {
     dialog(
         &["--file-selection", "--file-filter=Images | *.png *.jpg *.jpeg"],
         &["--getopenfilename", ".", "*.png *.jpg *.jpeg"],
     )
+}
+
+#[cfg(target_os = "android")]
+pub fn pick_background_media() -> Option<String> {
+    crate::android_bridge::pick_media()
+}
+
+#[cfg(target_os = "android")]
+pub fn pick_image() -> Option<String> {
+    crate::android_bridge::pick_media()
 }
 
 /// Whether the listener uses light windows. The app has windows of its own look, so the system

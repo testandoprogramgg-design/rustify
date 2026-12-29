@@ -218,15 +218,41 @@ impl Default for Options {
 /// Events sent to the event loop from other threads.
 #[derive(Debug)]
 pub(crate) enum HostEvent {
+    #[cfg(not(target_os = "android"))]
     Access(accesskit_winit::Event),
     Wake,
 }
 
+#[cfg(not(target_os = "android"))]
 impl From<accesskit_winit::Event> for HostEvent {
     fn from(e: accesskit_winit::Event) -> Self {
         HostEvent::Access(e)
     }
 }
+
+/// Optional platform hook for opening external URLs (used on Android via JNI).
+static URL_OPENER: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+
+/// Registers a platform-specific handler for [`HostCommand::OpenUrl`].
+pub fn set_url_opener(f: fn(&str)) {
+    let _ = URL_OPENER.set(f);
+}
+
+/// Tracks active single-finger touch gestures so drags scroll smoothly with inertia
+/// instead of triggering accidental taps, while sliders keep normal pointer drag.
+#[derive(Default)]
+struct TouchState {
+    finger: Option<u64>,
+    start: crate::geometry::Vec2,
+    last: crate::geometry::Vec2,
+    last_at: Option<Instant>,
+    scrolling: bool,
+    velocity: crate::geometry::Vec2,
+    fling: crate::geometry::Vec2,
+    fling_at: Option<Instant>,
+}
+
+const TOUCH_SLOP: f32 = 8.0;
 
 /// Writes frames to the file named by `RUST_GLASS_TRACE`.
 struct Trace {
@@ -283,6 +309,7 @@ struct Live {
     /// Radius of the window corners in points, 0 for a surface without alpha.
     corner: f32,
     cursor: Cursor,
+    #[cfg(not(target_os = "android"))]
     access: accesskit_winit::Adapter,
     /// Caret rectangle given to the input method, `None` while no field has focus.
     ime: Option<Rect>,
@@ -464,6 +491,11 @@ struct Host<A: App> {
     peaks: Peaks,
     trace: Option<Trace>,
     window_dark: Option<bool>,
+    touch: TouchState,
+    #[cfg(target_os = "android")]
+    android_app: android_activity::AndroidApp,
+    #[cfg(target_os = "android")]
+    setup_done: bool,
 }
 
 /// Opens a window and runs `app` until the window closes.
@@ -471,6 +503,7 @@ struct Host<A: App> {
 /// # Errors
 ///
 /// Returns an error when the window or the GPU cannot be set up.
+#[cfg(not(target_os = "android"))]
 pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
     let start = Instant::now();
     let el = EventLoop::<HostEvent>::with_user_event().build().map_err(|e| e.to_string())?;
@@ -500,6 +533,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         peaks: Peaks::default(),
         trace: Trace::open(),
         window_dark: None,
+        touch: TouchState::default(),
     };
     let ran = el.run_app(&mut host).map_err(|e| e.to_string());
     host.app.closed();
@@ -510,59 +544,153 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
     }
 }
 
+/// Placeholder on Android: use [`run_android`] with the `AndroidApp` from `android_main`.
+#[cfg(target_os = "android")]
+pub fn run(_options: Options, _app: impl App + 'static) -> Result<(), String> {
+    Err("use run_android on Android".into())
+}
+
+/// Runs `app` inside an Android `GameActivity` host.
+///
+/// # Errors
+///
+/// Returns an error when the Android event loop or Vulkan surface cannot be set up.
+#[cfg(target_os = "android")]
+pub fn run_android(
+    android_app: android_activity::AndroidApp,
+    options: Options,
+    app: impl App + 'static,
+) -> Result<(), String> {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+    let start = Instant::now();
+    let el = EventLoop::<HostEvent>::with_user_event()
+        .with_android_app(android_app.clone())
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut host = Host {
+        app,
+        ctx: Context::new(),
+        options,
+        live: None,
+        parked: None,
+        away: None,
+        proxy: el.create_proxy(),
+        events: Vec::new(),
+        start,
+        last: Instant::now(),
+        info: FrameInfo::default(),
+        clipboard: None,
+        redraw: true,
+        was_animating: false,
+        paced: Paced::No,
+        exposed: true,
+        asked: None,
+        unseen: false,
+        look_at: start,
+        error: None,
+        asleep: false,
+        wake_at: None,
+        peaks: Peaks::default(),
+        trace: Trace::open(),
+        window_dark: None,
+        touch: TouchState::default(),
+        android_app,
+        setup_done: false,
+    };
+    let ran = el.run_app(&mut host).map_err(|e| e.to_string());
+    host.app.closed();
+    ran?;
+    match host.error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+type AccessAdapter = accesskit_winit::Adapter;
+#[cfg(target_os = "android")]
+type AccessAdapter = ();
+
 impl<A: App> Host<A> {
-    fn open_window(&mut self, el: &ActiveEventLoop, maximized: bool, fullscreen: bool) -> Result<(Arc<Window>, accesskit_winit::Adapter), String> {
+    fn open_window(&mut self, el: &ActiveEventLoop, maximized: bool, fullscreen: bool) -> Result<(Arc<Window>, AccessAdapter), String> {
         let o = &self.options;
-        let attrs = Window::default_attributes()
-            .with_decorations(self.app.decorations())
-            .with_transparent(self.app.corner_radius() > 0.0 || self.app.see_through())
-            .with_title(&o.title)
-            .with_inner_size(LogicalSize::new(o.size.0, o.size.1))
-            .with_min_inner_size(LogicalSize::new(o.min_size.0, o.min_size.1))
-            .with_maximized(maximized)
-            .with_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)))
-            // Shown after the first frame, so there is no flash.
-            .with_visible(false);
-        #[cfg(target_os = "linux")]
-        let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, &o.app_id, &o.app_id);
-        let attrs = match &o.icon {
-            Some(i) => match winit::window::Icon::from_rgba(i.rgba.clone(), i.width, i.height) {
-                Ok(icon) => {
-                    #[cfg(windows)]
-                    let attrs = {
-                        use winit::platform::windows::WindowAttributesExtWindows;
-                        // winit sets only ICON_SMALL from with_window_icon; the
-                        // taskbar button uses ICON_BIG and needs this as well.
+        #[cfg(target_os = "android")]
+        let attrs = Window::default_attributes().with_title(&o.title);
+        #[cfg(not(target_os = "android"))]
+        let attrs = {
+            let attrs = Window::default_attributes()
+                .with_decorations(self.app.decorations())
+                .with_transparent(self.app.corner_radius() > 0.0 || self.app.see_through())
+                .with_title(&o.title)
+                .with_inner_size(LogicalSize::new(o.size.0, o.size.1))
+                .with_min_inner_size(LogicalSize::new(o.min_size.0, o.min_size.1))
+                .with_maximized(maximized)
+                .with_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)))
+                // Shown after the first frame, so there is no flash.
+                .with_visible(false);
+            #[cfg(target_os = "linux")]
+            let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, &o.app_id, &o.app_id);
+            match &o.icon {
+                Some(i) => match winit::window::Icon::from_rgba(i.rgba.clone(), i.width, i.height) {
+                    Ok(icon) => {
+                        #[cfg(windows)]
+                        let attrs = {
+                            use winit::platform::windows::WindowAttributesExtWindows;
+                            // winit sets only ICON_SMALL from with_window_icon; the
+                            // taskbar button uses ICON_BIG and needs this as well.
+                            attrs
+                                .with_window_icon(Some(icon.clone()))
+                                .with_taskbar_icon(Some(icon))
+                        };
+                        #[cfg(not(windows))]
+                        let attrs = attrs.with_window_icon(Some(icon));
                         attrs
-                            .with_window_icon(Some(icon.clone()))
-                            .with_taskbar_icon(Some(icon))
-                    };
-                    #[cfg(not(windows))]
-                    let attrs = attrs.with_window_icon(Some(icon));
-                    attrs
-                }
-                Err(e) => {
-                    log::warn!("window icon: {e}");
-                    attrs
-                }
-            },
-            None => attrs,
+                    }
+                    Err(e) => {
+                        log::warn!("window icon: {e}");
+                        attrs
+                    }
+                },
+                None => attrs,
+            }
         };
+        let _ = (maximized, fullscreen);
         let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
-        // Must exist before the window is shown.
-        let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
-        fit_on_screen(&window);
+        #[cfg(not(target_os = "android"))]
+        let access = {
+            // Must exist before the window is shown.
+            let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
+            fit_on_screen(&window);
+            access
+        };
+        #[cfg(target_os = "android")]
+        let access = ();
         Ok((window, access))
     }
 
     fn create(&mut self, el: &ActiveEventLoop) -> Result<Live, String> {
         let (window, access) = self.open_window(el, false, false)?;
+        let _ = &access;
         let proxy = self.proxy.clone();
         self.ctx.set_waker(Waker(Arc::new(move || {
             let _ = proxy.send_event(HostEvent::Wake);
         })));
         let Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split } = self.graphics(&window)?;
-        Ok(Live { window, gpu, surface, config, renderer, raster, corner, cursor: Cursor::Default, access, ime: None, #[cfg(target_os = "macos")] split })
+        Ok(Live {
+            window,
+            gpu,
+            surface,
+            config,
+            renderer,
+            raster,
+            corner,
+            cursor: Cursor::Default,
+            #[cfg(not(target_os = "android"))]
+            access,
+            ime: None,
+            #[cfg(target_os = "macos")]
+            split,
+        })
     }
 
     fn graphics(&mut self, window: &Arc<Window>) -> Result<Graphics, String> {
@@ -675,7 +803,7 @@ impl<A: App> Host<A> {
     /// made with it. A driver that restarts takes a moment, so this tries for some seconds.
     fn restore(&mut self) -> bool {
         let Some(live) = self.live.take() else { return false };
-        let Live { window, access, gpu, surface, renderer, cursor, ime, #[cfg(target_os = "macos")] split, .. } = live;
+        let Live { window, #[cfg(not(target_os = "android"))] access, gpu, surface, renderer, cursor, ime, #[cfg(target_os = "macos")] split, .. } = live;
         // The window takes a new surface only when the old one is gone.
         #[cfg(target_os = "macos")]
         drop(split);
@@ -694,7 +822,7 @@ impl<A: App> Host<A> {
         }
         match made {
             Ok(Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split }) => {
-                self.live = Some(Live { window, gpu, surface, config, renderer, raster, corner, cursor, access, ime, #[cfg(target_os = "macos")] split });
+                self.live = Some(Live { window, gpu, surface, config, renderer, raster, corner, cursor, #[cfg(not(target_os = "android"))] access, ime, #[cfg(target_os = "macos")] split });
                 self.ctx.forget_drawing();
                 self.app.sleep(&mut self.ctx);
                 self.app.awake(&mut self.ctx);
@@ -810,11 +938,12 @@ impl<A: App> Host<A> {
         });
         match opened {
             Ok((window, access, surface, corner)) => {
+                let _ = &access;
                 // Makes the first frame configure the surface.
                 p.config.width = 0;
                 self.app.host_window(window.clone());
                 let Parked { gpu, config, renderer, .. } = p;
-                self.live = Some(Live { window, gpu, surface, config, renderer, raster: None, corner, cursor: Cursor::Default, access, ime: None, #[cfg(target_os = "macos")] split: None });
+                self.live = Some(Live { window, gpu, surface, config, renderer, raster: None, corner, cursor: Cursor::Default, #[cfg(not(target_os = "android"))] access, ime: None, #[cfg(target_os = "macos")] split: None });
             }
             Err(e) => {
                 log::error!("the window stays hidden: {e}");
@@ -867,7 +996,39 @@ impl<A: App> Host<A> {
         let scale = live.window.scale_factor();
         let ppp = pixels_per_point(PhysicalSize { width, height }, scale, self.app.zoom(), self.options.min_size);
         let size = vec2(width as f32, height as f32) / ppp;
+        #[cfg(target_os = "android")]
+        {
+            let cr = self.android_app.content_rect();
+            let top = (cr.top.max(0) as f32 / ppp).min(size.y * 0.2);
+            let left = (cr.left.max(0) as f32 / ppp).min(size.x * 0.2);
+            let bottom = if cr.bottom > 0 && (cr.bottom as u32) < height {
+                ((height - cr.bottom as u32) as f32 / ppp).min(size.y * 0.2)
+            } else {
+                20.0
+            };
+            let right = if cr.right > 0 && (cr.right as u32) < width {
+                ((width - cr.right as u32) as f32 / ppp).min(size.x * 0.2)
+            } else {
+                0.0
+            };
+            self.ctx.safe_insets = [top.max(28.0), right, bottom.max(16.0), left];
+        }
         let mut events = std::mem::take(&mut self.events);
+        // Step inertial fling scrolling on touch devices.
+        if self.touch.finger.is_none() && self.touch.fling.length() > 18.0 {
+            let fling_dt = self.touch.fling_at.map_or(1.0 / 60.0, |t| now.duration_since(t).as_secs_f32()).clamp(0.001, 0.05);
+            self.touch.fling_at = Some(now);
+            let step = self.touch.fling * fling_dt;
+            if step.length() > 0.1 {
+                events.push(Event::ScrollPrecise(step));
+            }
+            let decay = (-4.5 * fling_dt).exp();
+            self.touch.fling = self.touch.fling * decay;
+            if self.touch.fling.length() <= 18.0 {
+                self.touch.fling = crate::geometry::Vec2::ZERO;
+                self.touch.fling_at = None;
+            }
+        }
         // A new scale moves everything under a pointer that rests.
         let old = self.ctx.pixels_per_point;
         if old != ppp
@@ -877,6 +1038,10 @@ impl<A: App> Host<A> {
         }
         let time = (now - self.start).as_secs_f64();
         run_ui(&mut self.ctx, &mut self.app, &self.info, size, ppp, time, &events);
+        if self.touch.finger.is_none() && self.touch.fling.length() > 18.0 {
+            self.ctx.request_repaint();
+        }
+        #[cfg(not(target_os = "android"))]
         if self.ctx.accessibility() {
             let (ctx, title) = (&self.ctx, &self.options.title);
             live.access.update_if_active(|| ctx.access_update(title));
@@ -886,13 +1051,19 @@ impl<A: App> Host<A> {
                 Some(r) => {
                     if live.ime.is_none() {
                         live.window.set_ime_allowed(true);
+                        #[cfg(target_os = "android")]
+                        self.android_app.show_soft_input(true);
                     }
                     live.window.set_ime_cursor_area(
                         PhysicalPosition::new(r.min.x * ppp, r.min.y * ppp),
                         PhysicalSize::new(r.width().max(1.0) * ppp, r.height().max(1.0) * ppp),
                     );
                 }
-                None => live.window.set_ime_allowed(false),
+                None => {
+                    live.window.set_ime_allowed(false);
+                    #[cfg(target_os = "android")]
+                    self.android_app.hide_soft_input(true);
+                }
             }
             live.ime = self.ctx.ime_area;
         }
@@ -1343,33 +1514,72 @@ fn shortcut_letters_follow_non_latin_key_positions() {
 
 impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     fn user_event(&mut self, el: &ActiveEventLoop, ev: HostEvent) {
-        use accesskit_winit::WindowEvent as W;
-        let ev = match ev {
-            HostEvent::Access(ev) => ev,
-            HostEvent::Wake => {
-                self.redraw = true;
-                self.app.woken(&mut self.ctx);
-                self.run_commands(el);
-                return;
+        #[cfg(not(target_os = "android"))]
+        {
+            use accesskit_winit::WindowEvent as W;
+            let ev = match ev {
+                HostEvent::Access(ev) => ev,
+                HostEvent::Wake => {
+                    self.redraw = true;
+                    self.app.woken(&mut self.ctx);
+                    self.run_commands(el);
+                    return;
+                }
+            };
+            match ev.window_event {
+                W::InitialTreeRequested => self.ctx.set_accessibility(true),
+                W::ActionRequested(req) => {
+                    if let Some((id, a)) = crate::accessibility::from_accesskit(&req, self.ctx.access_nodes()) {
+                        self.events.push(Event::Access(id, a));
+                    }
+                }
+                W::AccessibilityDeactivated => self.ctx.set_accessibility(false),
             }
-        };
-        match ev.window_event {
-            W::InitialTreeRequested => self.ctx.set_accessibility(true),
-            W::ActionRequested(req) => {
-                if let Some((id, a)) = crate::accessibility::from_accesskit(&req, self.ctx.access_nodes()) {
-                    self.events.push(Event::Access(id, a));
+            self.redraw = true;
+        }
+        #[cfg(target_os = "android")]
+        {
+            match ev {
+                HostEvent::Wake => {
+                    self.redraw = true;
+                    self.app.woken(&mut self.ctx);
+                    self.run_commands(el);
                 }
             }
-            W::AccessibilityDeactivated => self.ctx.set_accessibility(false),
         }
-        self.redraw = true;
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.clipboard = None;
     }
 
+    #[cfg(target_os = "android")]
+    fn suspended(&mut self, _el: &ActiveEventLoop) {
+        // Drop the Android Vulkan surface while keeping audio & state alive in the background.
+        if let Some(Live { gpu, config, renderer, .. }) = self.live.take() {
+            self.app.window_dropped();
+            self.app.rest(&mut self.ctx);
+            self.parked = Some(Parked { gpu, config, renderer, maximized: false, fullscreen: false });
+            self.events = abandoned_input();
+            self.touch = TouchState::default();
+            self.was_animating = false;
+            (self.asked, self.unseen) = (None, false);
+        }
+    }
+
     fn resumed(&mut self, el: &ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        if self.parked.is_some() {
+            self.reopen(el);
+            self.wake();
+            if self.live.is_some() {
+                self.exposed = true;
+                self.redraw = true;
+                self.frame();
+                self.run_commands(el);
+                return;
+            }
+        }
         if self.live.is_some() || self.parked.is_some() {
             return;
         }
@@ -1378,8 +1588,19 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.clipboard = Clipboard::new(el);
                 self.app.host_window(l.window.clone());
                 self.live = Some(l);
+                #[cfg(target_os = "android")]
+                {
+                    if !self.setup_done {
+                        self.app.setup(&mut self.ctx);
+                        self.setup_done = true;
+                    } else {
+                        self.app.awake(&mut self.ctx);
+                    }
+                }
+                #[cfg(not(target_os = "android"))]
                 self.app.setup(&mut self.ctx);
                 self.frame();
+                #[cfg(not(target_os = "android"))]
                 if let Some(l) = &self.live
                     && self.options.visible
                 {
@@ -1400,6 +1621,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         if el.exiting() || self.live.as_ref().is_none_or(|l| l.window.id() != id) {
             return;
         }
+        #[cfg(not(target_os = "android"))]
         if let Some(l) = &mut self.live {
             l.access.process_event(&l.window, &ev);
         }
@@ -1446,17 +1668,71 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             },
             WindowEvent::Touch(t) => {
                 let p = t.location.to_logical::<f32>(ppp);
-                self.events.push(Event::PointerMoved(vec2(p.x, p.y)));
+                let pos = vec2(p.x, p.y);
+                let now = Instant::now();
                 match t.phase {
-                    winit::event::TouchPhase::Started => self.events.push(Event::PointerDown),
-                    winit::event::TouchPhase::Moved => {}
+                    winit::event::TouchPhase::Started => {
+                        if self.touch.finger.is_none() {
+                            self.touch.finger = Some(t.id);
+                            self.touch.start = pos;
+                            self.touch.last = pos;
+                            self.touch.last_at = Some(now);
+                            self.touch.scrolling = false;
+                            self.touch.velocity = crate::geometry::Vec2::ZERO;
+                            self.touch.fling = crate::geometry::Vec2::ZERO;
+                            self.touch.fling_at = None;
+                            self.events.push(Event::PointerMoved(pos));
+                            self.events.push(Event::PointerDown);
+                        }
+                    }
+                    winit::event::TouchPhase::Moved => {
+                        if self.touch.finger == Some(t.id) {
+                            let delta = pos - self.touch.last;
+                            let dt = self.touch.last_at.map_or(1.0 / 60.0, |a| now.duration_since(a).as_secs_f32()).max(0.002);
+                            self.touch.last = pos;
+                            self.touch.last_at = Some(now);
+                            if !self.touch.scrolling
+                                && !self.ctx.active_is_drag()
+                                && (pos - self.touch.start).length() > TOUCH_SLOP
+                            {
+                                self.touch.scrolling = true;
+                                self.events.push(Event::PointerCanceled);
+                                self.events.push(Event::PointerMoved(pos));
+                            }
+                            if self.touch.scrolling {
+                                self.events.push(Event::PointerMoved(pos));
+                                self.events.push(Event::ScrollPrecise(delta));
+                                let inst = delta / dt;
+                                self.touch.velocity = self.touch.velocity * 0.45 + inst * 0.55;
+                            } else {
+                                self.events.push(Event::PointerMoved(pos));
+                            }
+                        }
+                    }
                     winit::event::TouchPhase::Ended => {
-                        self.events.push(Event::PointerUp);
-                        self.events.push(Event::PointerLeft);
+                        if self.touch.finger == Some(t.id) {
+                            let was_scrolling = self.touch.scrolling;
+                            self.touch.finger = None;
+                            self.touch.scrolling = false;
+                            if was_scrolling {
+                                self.touch.fling = self.touch.velocity;
+                                self.touch.fling_at = Some(now);
+                                self.events.push(Event::PointerLeft);
+                            } else {
+                                self.events.push(Event::PointerMoved(pos));
+                                self.events.push(Event::PointerUp);
+                                self.events.push(Event::PointerLeft);
+                            }
+                        }
                     }
                     winit::event::TouchPhase::Cancelled => {
-                        self.events.push(Event::PointerCanceled);
-                        self.events.push(Event::PointerLeft);
+                        if self.touch.finger == Some(t.id) {
+                            self.touch.finger = None;
+                            self.touch.scrolling = false;
+                            self.touch.fling = crate::geometry::Vec2::ZERO;
+                            self.events.push(Event::PointerCanceled);
+                            self.events.push(Event::PointerLeft);
+                        }
                     }
                 }
             }
@@ -1623,6 +1899,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 }
 
 /// Center the window on its monitor, smaller if it would not fit.
+#[cfg(not(target_os = "android"))]
 fn fit_on_screen(window: &Window) {
     let Some(m) = window.current_monitor().or_else(|| window.primary_monitor()) else { return };
     let (area, at) = (m.size(), m.position());
@@ -1679,14 +1956,20 @@ fn open_url(u: &str) {
     if !(u.starts_with("https://") || u.starts_with("http://")) {
         return;
     }
+    if let Some(f) = URL_OPENER.get() {
+        f(u);
+        return;
+    }
     #[cfg(target_os = "windows")]
     let r = open_url_windows(u);
     // Something has to wait for the program, or it stays in the process list until this one ends.
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(all(not(target_os = "windows"), not(target_os = "android")))]
     let r = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
         .arg(u)
         .spawn()
         .map(|mut child| drop(std::thread::spawn(move || child.wait())));
+    #[cfg(target_os = "android")]
+    let r: std::io::Result<()> = Ok(());
     if let Err(e) = r {
         log::warn!("could not open {u}: {e}");
     }

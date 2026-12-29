@@ -20,7 +20,17 @@ use std::time::Duration;
 /// files and keys apart from those of Rustify, and does not replace itself with a release of it.
 pub const OWN_NAME: Option<&str> = option_env!("RUSTIFY_OWN_NAME");
 
+static DATA_DIR_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Overrides the platform data directory (used on Android to point to `Context.getFilesDir()`).
+pub fn set_data_dir(path: PathBuf) {
+    let _ = DATA_DIR_OVERRIDE.set(path);
+}
+
 pub fn data_dir() -> PathBuf {
+    if let Some(dir) = DATA_DIR_OVERRIDE.get() {
+        return dir.clone();
+    }
     #[cfg(windows)]
     {
         let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());

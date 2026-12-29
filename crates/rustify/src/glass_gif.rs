@@ -22,7 +22,10 @@ pub const SETTINGS: &[Setting] = &[
 /// Max file size accepted for a custom background GIF or image (64 MB).
 const MAX_BYTES: u64 = 64 << 20;
 /// Cap decoded frames so very long GIFs stay fast and light on VRAM.
+#[cfg(not(target_os = "android"))]
 const MAX_FRAMES: usize = 240;
+#[cfg(target_os = "android")]
+const MAX_FRAMES: usize = 140;
 /// Smallest delay per frame (in ms) so broken 0ms GIFs don't spin at 1000 fps.
 const MIN_DELAY_MS: u32 = 20;
 /// Debounce before re-filtering frames when dragging blur/sharpness sliders.
@@ -352,7 +355,15 @@ fn decode_media_bytes(bytes: &[u8], ext: Option<&str>) -> Option<Vec<RawFrame>> 
             let frames: Vec<_> = decoder.into_frames().take(MAX_FRAMES).filter_map(Result::ok).collect();
             if !frames.is_empty() {
                 // Scale down animated GIFs smoothly to keep VRAM bounded and filtering fast.
-                let max_dim = if frames.len() > 120 {
+                let max_dim = if cfg!(target_os = "android") {
+                    if frames.len() > 80 {
+                        480
+                    } else if frames.len() > 35 {
+                        640
+                    } else {
+                        720
+                    }
+                } else if frames.len() > 120 {
                     640
                 } else if frames.len() > 45 {
                     960

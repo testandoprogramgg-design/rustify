@@ -1,11 +1,13 @@
 use winit::event_loop::ActiveEventLoop;
 
+#[cfg(not(target_os = "android"))]
 pub(crate) enum Clipboard {
     System(arboard::Clipboard),
     #[cfg(target_os = "linux")]
     Wayland(smithay_clipboard::Clipboard),
 }
 
+#[cfg(not(target_os = "android"))]
 impl Clipboard {
     pub fn new(el: &ActiveEventLoop) -> Option<Self> {
         #[cfg(target_os = "linux")]
@@ -35,5 +37,23 @@ impl Clipboard {
             #[cfg(target_os = "linux")]
             Self::Wayland(c) => c.load().ok(),
         }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) struct Clipboard(String);
+
+#[cfg(target_os = "android")]
+impl Clipboard {
+    pub fn new(_el: &ActiveEventLoop) -> Option<Self> {
+        Some(Self(String::new()))
+    }
+
+    pub fn set_text(&mut self, text: String) {
+        self.0 = text;
+    }
+
+    pub fn text(&mut self) -> Option<String> {
+        (!self.0.is_empty()).then(|| self.0.clone())
     }
 }

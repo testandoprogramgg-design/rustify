@@ -7,6 +7,7 @@ use rust_glass::{prelude::*, winit::{raw_window_handle::{HasWindowHandle, RawWin
 use rustify_player::PlayerState;
 
 /// What each system has its own way to tell. `None` could not be read.
+#[derive(Default)]
 struct System {
     os: Option<String>,
     cpu: Option<String>,
@@ -79,6 +80,14 @@ impl Desk {
             ctx.copy_text(text);
             ctx.toast(Some(Icon::Copy), crate::i18n::tr("Debug info copied"))
         }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn system() -> System {
+    System {
+        os: Some("Android".into()),
+        ..Default::default()
     }
 }
 

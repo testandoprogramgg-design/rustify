@@ -320,7 +320,7 @@ mod imp {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 mod imp {
     use super::*;
     use std::{
@@ -403,7 +403,7 @@ mod imp {
     }
 }
 
-#[cfg(not(any(windows, unix)))]
+#[cfg(any(target_os = "android", not(any(windows, unix))))]
 mod imp {
     use super::*;
 

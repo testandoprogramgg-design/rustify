@@ -281,6 +281,8 @@ pub struct Context {
     pub frame: u64,
     /// The window, in points. Its top left corner is `(0, 0)`.
     pub screen: Rect,
+    /// Safe area insets `[top, right, bottom, left]` in points (e.g. mobile status and gesture bars).
+    pub safe_insets: [f32; 4],
     /// Physical pixels per point, from the display scale.
     pub pixels_per_point: f32,
     /// Color behind everything. Below full opacity the desktop shows where nothing is painted, in
@@ -385,6 +387,7 @@ impl Context {
             dt: 0.0,
             frame: 0,
             screen: Rect::default(),
+            safe_insets: [0.0; 4],
             pixels_per_point: 1.0,
             clear_color: Color::gray(0.85),
             quality: crate::Quality::Auto,
@@ -929,6 +932,12 @@ impl Context {
             delta: if held { self.input.delta } else { Vec2::ZERO },
             pointer: self.input.pointer,
         }
+    }
+
+    /// Whether the currently pressed widget handles dragging itself (such as a slider).
+    pub(crate) fn active_is_drag(&self) -> bool {
+        let Some(id) = self.active else { return false };
+        self.prev_hits.iter().any(|h| h.id == id && h.sense == Sense::Drag)
     }
 
     /// Lets only the widgets drawn after this take keyboard focus (for modal dialogs).

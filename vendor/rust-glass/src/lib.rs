@@ -59,7 +59,9 @@ pub mod widgets;
 #[doc = include_str!("../GUIDE.md")]
 pub mod guide {}
 
-pub use app::{App, FrameInfo, FrameStats, FrameTimes, Options, Quality, WindowIcon, run};
+#[cfg(target_os = "android")]
+pub use app::run_android;
+pub use app::{App, FrameInfo, FrameStats, FrameTimes, Options, Quality, WindowIcon, run, set_url_opener};
 pub use color::Color;
 pub use context::{Context, Id, Order, Response, Sense, Waker};
 pub use geometry::{Rect, Vec2, rect, vec2};
