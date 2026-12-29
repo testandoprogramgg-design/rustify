@@ -78,6 +78,20 @@ pub fn open_url(url: &str) {
     );
 }
 
+/// Displays a visible Android AlertDialog if Rust fails to initialize or panics.
+pub fn show_error(message: &str) {
+    log::error!("Rustify Android error: {message}");
+    let Some(b) = BRIDGE.get() else { return };
+    let Ok(mut env) = b.vm.attach_current_thread() else { return };
+    let Ok(jmsg) = env.new_string(message) else { return };
+    let _ = env.call_method(
+        b.activity.as_obj(),
+        "showError",
+        "(Ljava/lang/String;)V",
+        &[JValue::Object(&jmsg)],
+    );
+}
+
 /// Opens Android's gallery/document picker for GIFs & images and blocks the worker thread
 /// until the user picks a file or cancels.
 pub fn pick_media() -> Option<String> {

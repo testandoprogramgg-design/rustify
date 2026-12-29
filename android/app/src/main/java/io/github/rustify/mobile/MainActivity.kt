@@ -76,6 +76,24 @@ class MainActivity : GameActivity() {
     }
 
     @Suppress("unused")
+    fun showError(message: String) {
+        runOnUiThread {
+            try {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Rustify — Erro ao iniciar")
+                    .setMessage(message)
+                    .setPositiveButton("Copiar") { _, _ ->
+                        val cm = getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Rustify error", message))
+                    }
+                    .setNegativeButton("Fechar", null)
+                    .show()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    @Suppress("unused")
     fun pickBackgroundMedia() {
         runOnUiThread {
             try {

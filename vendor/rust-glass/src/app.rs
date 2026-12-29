@@ -733,6 +733,15 @@ impl<A: App> Host<A> {
                     }
                 }
             }
+        } else if cfg!(target_os = "android") {
+            match open(Gpu::instance_for(wgpu::Backends::VULKAN), false) {
+                Ok(gpu) => gpu,
+                Err(vk_err) => {
+                    log::warn!("Android Vulkan init failed ({vk_err}), trying OpenGL ES");
+                    open(Gpu::instance_for(wgpu::Backends::GL), false)
+                        .map_err(|gl_err| format!("Vulkan failed: {vk_err}\nGLES failed: {gl_err}"))?
+                }
+            }
         } else {
             match open(Gpu::instance(), false) {
                 Ok(gpu) => gpu,
@@ -748,7 +757,8 @@ impl<A: App> Host<A> {
             .iter()
             .copied()
             .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
-            .unwrap_or(caps.formats[0]);
+            .or_else(|| caps.formats.first().copied())
+            .ok_or("the surface has no supported texture formats")?;
         let size = window.inner_size();
         let mut config = surface
             .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))

@@ -1019,9 +1019,13 @@ pub fn android_main(android_app: android_activity::AndroidApp) {
         user_data::set_data_dir(data);
     }
     android_bridge::init(&android_app);
+    std::panic::set_hook(Box::new(|info| {
+        let msg = format!("{info}");
+        android_bridge::show_error(&msg);
+    }));
     let _ = i18n::init_for_launch();
     if let Err(error) = run_android_app(android_app) {
-        log::error!("Rustify Android startup failed: {error}");
+        android_bridge::show_error(&error);
         report_startup_error(&error);
     }
 }

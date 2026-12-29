@@ -164,11 +164,13 @@ pub fn background_bleed(ctx: &mut Context, g: ImageId, c: Color, bleed: f32) {
     }
 }
 pub fn welcome_panel(id: impl Hash, screen: Rect, t: f32, offset: f32) -> Panel {
+    let w = (screen.width() - 28.).clamp(260., 534.);
+    let h = (screen.height() - 48.).clamp(320., 422.);
     let area = Rect::from_center_size(
         screen.center() + vec2(0., offset + 15. * (1. - t)),
-        vec2(534., 422.),
+        vec2(w, h),
     );
-    Panel::new(id, area).corner(24.).padding(29.).presence(t)
+    Panel::new(id, area).corner(24.).padding(if w < 400. { 18. } else { 29. }).presence(t)
 }
 
 pub fn welcome_header(ui: &mut Ui, title: &str, subtitle: &str, t: f32, busy: bool) {

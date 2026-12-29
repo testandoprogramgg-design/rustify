@@ -106,13 +106,26 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("no graphics adapter: {e}"))?;
-        let features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+        let features = if cfg!(target_os = "android") {
+            wgpu::Features::empty()
+        } else {
+            adapter.features() & wgpu::Features::TIMESTAMP_QUERY
+        };
+        let required_limits = if cfg!(target_os = "android") {
+            adapter.limits()
+        } else {
+            wgpu::Limits::default().using_resolution(adapter.limits())
+        };
+        let memory_hints = if cfg!(target_os = "android") {
+            wgpu::MemoryHints::MemoryUsage
+        } else {
+            wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: (4 << 20)..(16 << 20) }
+        };
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("rust-glass"),
             required_features: features,
-            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
-            // The preset for low usage grows its blocks to 64 MB, of which a third stayed empty.
-            memory_hints: wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: (4 << 20)..(16 << 20) },
+            required_limits,
+            memory_hints,
             ..Default::default()
         }))
         .map_err(|e| format!("no graphics device: {e}"))?;
@@ -1195,7 +1208,7 @@ fn scene_pipes(
 impl Renderer {
     /// With `see_through` the clear color keeps its opacity, down to the window.
     pub fn new(gpu: &Gpu, output: wgpu::TextureFormat, see_through: bool) -> Self {
-        let scene_format = if see_through { CLEAR_FORMAT } else { SCENE_FORMAT };
+        let scene_format = if see_through || cfg!(target_os = "android") { CLEAR_FORMAT } else { SCENE_FORMAT };
         let device = gpu.device.clone();
         let queue = gpu.queue.clone();
 
