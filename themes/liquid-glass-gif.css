@@ -1,0 +1,22 @@
+/**
+ * @name Liquid Glass GIF
+ * @author testandoprogramgg-design
+ * @description Liquid Glass with a custom animated GIF or image background, with blur, sharpness, speed and dimming controls.
+ * @version 1.0.0
+ * @base glass-gif
+ */
+:root {
+  --radius: 20px;
+  --button-radius: 24px;
+  --cover-radius: 12px;
+  --gap: 12px;
+  --library-width: 304px;
+  --row-height: 48px;
+  --cover-size: 155px;
+  --cover-space: 18px;
+
+  --blur: 28px;
+  --glass-tint: 0.22;
+  --refraction: 1;
+  --edge-light: 1;
+}

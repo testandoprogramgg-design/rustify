@@ -33,9 +33,10 @@ const GAP: f32 = 18.;
 const SHAPE: f32 = 0.625;
 
 /// The themes. Their files only say who made them, and in numbers what [`Look::usual`] is.
-const OFFICIAL: [(&str, Skin, &str); 3] = [
+const OFFICIAL: [(&str, Skin, &str); 4] = [
     ("spotify", Skin::Spotify, include_str!("../../../themes/spotify.css")),
     ("liquid-glass", Skin::Glass, include_str!("../../../themes/liquid-glass.css")),
+    ("liquid-glass-gif", Skin::GlassGif, include_str!("../../../themes/liquid-glass-gif.css")),
     ("apple-music", Skin::Apple, include_str!("../../../themes/apple-music.css")),
 ];
 /// Pictures of Apple Music for as long as the gallery has none of it. The test `pictures_of_the_themes` takes them.
@@ -169,7 +170,7 @@ impl Theme {
             let top = t.bg_top.unwrap_or(Color::hex(0x211c38));
             let panel = t.panel.map_or(top, |c| on(top, c));
             let mut grounds = vec![top, panel, on(panel, t.surface_bg.unwrap_or(Color::white(0.1)))];
-            if skin == Skin::Glass {
+            if matches!(skin, Skin::Glass | Skin::GlassGif) {
                 grounds.push(t.bg_bottom.unwrap_or(top))
             }
             let least = |c: Color| grounds.iter().map(|g| contrast(on(*g, c), *g)).fold(f32::MAX, f32::min);
@@ -344,7 +345,7 @@ fn take_apart(e: &mut Extras, old: Theme) {
             sizes.insert(css::SIZES[n].0.into(), v);
         }
     }
-    if skin == Skin::Glass {
+    if matches!(skin, Skin::Glass | Skin::GlassGif) {
         e.glass_mut().take(&old.colors, &usual)
     }
     if e.theme.is_none() && e.color_theme().is_none() && old.has_colors() {
@@ -1542,7 +1543,7 @@ mod tests {
             assert!(t.base == Some(skin) && !t.has_colors() && is_id(id) && official(skin) == id);
             let says = [c.radius, c.gap, c.library_width, c.row_height, c.cover_size, c.cover_space].map(Option::unwrap);
             assert_eq!(says, [usual.radius, usual.gap, usual.side, usual.row, usual.card, usual.space], "{id}");
-            if skin == Skin::Glass {
+            if matches!(skin, Skin::Glass | Skin::GlassGif) {
                 assert_eq!((c.blur, c.glass_tint, c.refraction, c.edge_light), (Some(usual.blur), Some(usual.tint), Some(1.), Some(1.)));
             }
             assert_eq!(Skin::ALL.iter().find(|s| s.0 == skin).unwrap().1, t.name);

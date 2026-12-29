@@ -19,6 +19,7 @@ mod equalizer;
 mod feed;
 mod friends;
 mod glass;
+mod glass_gif;
 mod hotkeys;
 mod i18n;
 mod icons;
@@ -566,6 +567,7 @@ impl App for Rustify {
             d.movie.release_video(ctx);
             d.v.mini_artwork.clear(ctx);
             d.art.sleep();
+            d.gif_bg.release_gpu(ctx);
         }
         memory::give_back()
     }
@@ -782,6 +784,9 @@ impl App for Rustify {
                 d.go_local()
             } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("css")) {
                 d.add_theme(ctx, p)
+            } else if css::glass_gif() && glass_gif::is_supported_media(p) {
+                d.set_gif_background(ctx, p.to_string_lossy().into_owned());
+                ctx.toast(Some(Icon::Photo), tr("Background updated"))
             } else {
                 ctx.toast(Some(Icon::Warning), tr("This file type can’t be played"))
             }
@@ -981,6 +986,7 @@ struct Desk {
     friends: friends::FriendsState,
     themes: themes::Themes,
     picture: picture::Picture,
+    gif_bg: glass_gif::GifBackdrop,
     updater: updater::Updater,
     news: Option<updater::News>,
     v: View,

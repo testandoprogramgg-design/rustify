@@ -76,7 +76,7 @@ impl Look {
     /// A version without any theme.
     pub fn usual(skin: Skin) -> Self {
         match skin {
-            Skin::Glass => Self::default(),
+            Skin::Glass | Skin::GlassGif => Self::default(),
             Skin::Spotify => Self { radius: 8., gap: 8., side: 320., row: 50., space: 20., ..Self::default() },
             Skin::Apple => Self { radius: 18., gap: 10., side: 276., row: 52., card: 184., space: 21., blur: 32., ..Self::default() },
         }

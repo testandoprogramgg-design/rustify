@@ -151,6 +151,44 @@ pub fn pick_folder_over(owner: isize) -> Option<String> {
 }
 
 #[cfg(windows)]
+pub fn pick_background_media() -> Option<String> {
+    use windows::core::w;
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    std::thread::spawn(|| unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
+        let _apt = Apartment;
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let filters = [
+            COMDLG_FILTERSPEC {
+                pszName: w!("GIF & Images (*.gif, *.png, *.jpg, *.webp)"),
+                pszSpec: w!("*.gif;*.png;*.jpg;*.jpeg;*.webp"),
+            },
+            COMDLG_FILTERSPEC {
+                pszName: w!("All files (*.*)"),
+                pszSpec: w!("*.*"),
+            },
+        ];
+        let _ = dialog.SetFileTypes(&filters);
+        dialog
+            .SetOptions(FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST)
+            .ok()?;
+        dialog.Show(None).ok()?;
+        let path = dialog
+            .GetResult()
+            .ok()?
+            .GetDisplayName(SIGDN_FILESYSPATH)
+            .ok()?;
+        let text = path.to_string().ok();
+        CoTaskMemFree(Some(path.0.cast()));
+        text
+    })
+    .join()
+    .ok()
+    .flatten()
+}
+
+#[cfg(windows)]
 pub fn pick_image() -> Option<String> {
     std::thread::spawn(|| unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
@@ -176,6 +214,14 @@ pub fn pick_image() -> Option<String> {
 }
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
+pub fn pick_background_media() -> Option<String> {
+    dialog(
+        &["--file-selection", "--file-filter=GIF & Images | *.gif *.png *.jpg *.jpeg *.webp"],
+        &["--getopenfilename", ".", "*.gif *.png *.jpg *.jpeg *.webp"],
+    )
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 pub fn pick_image() -> Option<String> {
     dialog(
         &["--file-selection", "--file-filter=Images | *.png *.jpg *.jpeg"],
@@ -194,6 +240,17 @@ pub fn light_system() -> bool {
 #[cfg(not(target_os = "macos"))]
 pub fn light_system() -> bool {
     false
+}
+
+#[cfg(target_os = "macos")]
+pub fn pick_background_media() -> Option<String> {
+    use std::process::Command;
+    let script = r#"POSIX path of (choose file with prompt "Choose GIF or image")"#;
+    let out = Command::new("osascript")
+        .args(["-e", script])
+        .output()
+        .ok()?;
+    out.status.success().then(|| printed(&out.stdout))?
 }
 
 #[cfg(target_os = "macos")]

@@ -222,7 +222,7 @@ impl CustomTheme {
     }
     fn of(skin: Skin) -> Self {
         match skin {
-            Skin::Glass => Self::default(),
+            Skin::Glass | Skin::GlassGif => Self::default(),
             Skin::Spotify => Self::spotify(),
             Skin::Apple => Self::apple(),
         }
@@ -425,6 +425,11 @@ pub fn set_picture_missing(on: bool) {
 /// Whether the Apple Music version of the interface is drawn.
 pub fn apple() -> bool {
     SKIN.get() == Skin::Apple
+}
+
+/// Whether the Liquid Glass GIF theme is drawn.
+pub fn glass_gif() -> bool {
+    SKIN.get() == Skin::GlassGif
 }
 
 pub fn set_skin(skin: Skin) {

@@ -459,11 +459,17 @@ impl Appearance {
 pub enum Skin {
     #[default]
     Glass,
+    GlassGif,
     Spotify,
     Apple,
 }
 impl Skin {
-    pub const ALL: [(Self, &'static str); 3] = [(Self::Apple, "Apple Music"), (Self::Spotify, "Spotify"), (Self::Glass, "Liquid Glass")];
+    pub const ALL: [(Self, &'static str); 4] = [
+        (Self::Apple, "Apple Music"),
+        (Self::Spotify, "Spotify"),
+        (Self::Glass, "Liquid Glass"),
+        (Self::GlassGif, "Liquid Glass GIF"),
+    ];
 }
 /// How the line that is being sung lights up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

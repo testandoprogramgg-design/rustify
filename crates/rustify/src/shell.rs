@@ -265,7 +265,7 @@ impl Desk {
     pub fn apply_look(&mut self, ctx: &mut Context) {
         let skin = self.extra.skin.unwrap_or_default();
         css::set_skin(skin);
-        if skin == Skin::Glass {
+        if matches!(skin, Skin::Glass | Skin::GlassGif) {
             css::set_backdrop(self.extra.theme_choice("background") == "From the theme", true)
         }
         let from = Some((skin, css::active().sizes()));
@@ -293,9 +293,31 @@ impl Desk {
         } else if css::apple() {
             self.apple_layout(ctx)
         } else {
-            self.backdrop(ctx, g);
-            if self.extra.theme_choice("background") == "From the theme" {
-                self.theme_picture(ctx)
+            if let Some(picked) = self.gif_bg.poll_picker(ctx) {
+                self.set_gif_background(ctx, picked);
+            }
+            let wants_gif = css::glass_gif() && self.extra.theme_choice("background") == "GIF / Image";
+            if wants_gif {
+                let drew = self.gif_bg.draw(
+                    ctx,
+                    self.extra.theme_string("gif-file"),
+                    self.extra.theme_switch("gif-animate"),
+                    self.extra.theme_number("gif-speed"),
+                    self.extra.theme_number("gif-blur"),
+                    self.extra.theme_number("gif-sharpness"),
+                    self.extra.theme_number("gif-dim"),
+                );
+                if !drew {
+                    self.backdrop(ctx, g);
+                }
+            } else {
+                if !css::glass_gif() {
+                    self.gif_bg.release_gpu(ctx);
+                }
+                self.backdrop(ctx, g);
+                if self.extra.theme_choice("background") == "From the theme" {
+                    self.theme_picture(ctx)
+                }
             }
             self.layout(ctx)
         }

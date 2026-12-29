@@ -45,6 +45,7 @@ impl Setting {
 pub fn settings_of(skin: Skin) -> &'static [Setting] {
     match skin {
         Skin::Glass => glass::SETTINGS,
+        Skin::GlassGif => glass_gif::SETTINGS,
         Skin::Spotify => spotify::SETTINGS,
         Skin::Apple => apple::SETTINGS,
     }
@@ -100,6 +101,10 @@ impl Extras {
     pub fn theme_number(&self, key: &str) -> f32 {
         let Some((Kind::Slider { least, most, usual, .. }, kept)) = self.theme_setting(key) else { return 0. };
         kept.and_then(Value::as_f64).map_or(*usual, |v| (v as f32).clamp(*least, *most))
+    }
+    /// A string value stored under `key` for the theme in use.
+    pub fn theme_string(&self, key: &str) -> Option<&str> {
+        self.theme_settings.get(self.worn()).and_then(|all| all.get(key)).and_then(Value::as_str)
     }
     /// `None` takes back what was changed.
     pub fn set_theme_setting(&mut self, key: &str, value: Option<Value>) {

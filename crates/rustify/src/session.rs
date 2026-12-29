@@ -492,6 +492,7 @@ impl Desk {
             friends: Default::default(),
             themes: Default::default(),
             picture: Default::default(),
+            gif_bg: Default::default(),
             updater: Default::default(),
             news: if user_data::OWN_NAME.is_none() { updater::News::startup() } else { None },
             v: View::default(),

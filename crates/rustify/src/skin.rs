@@ -55,9 +55,15 @@ fn preview_dark(ui: &mut Ui, a: Rect, skin: Skin) {
             p.fill(at(36., 50., 50., 6.4), Corner::Capsule, Color::hex(0x4a586d));
             p.fill(at(40., 51.8, 2.6, 2.6), Corner::Capsule, Color::WHITE);
         }
-        Skin::Glass => {
+        Skin::Glass | Skin::GlassGif => {
             let glass = Color::white(0.15);
-            p.gradient(a, 6., Color::hex(0x6d55b8), Color::hex(0x1b1a3a), vec2(0.4, 1.));
+            if skin == Skin::GlassGif {
+                p.gradient(a, 6., Color::hex(0x3a2d80), Color::hex(0x142b47), vec2(0.25, 1.));
+                p.fill(at(52., 6., 42., 32.), Corner::Capsule, Color::hex(0xff6bb5).fade(0.26));
+                p.fill(at(8., 22., 48., 28.), Corner::Capsule, Color::hex(0x45d9ff).fade(0.22));
+            } else {
+                p.gradient(a, 6., Color::hex(0x6d55b8), Color::hex(0x1b1a3a), vec2(0.4, 1.));
+            }
             p.fill(at(3., 3., 22., 42.), 5., glass);
             p.fill(at(28., 3., 8., 4.), Corner::Capsule, glass);
             p.fill(at(44., 3., 36., 4.), Corner::Capsule, Color::white(0.24));
@@ -75,6 +81,9 @@ fn preview_dark(ui: &mut Ui, a: Rect, skin: Skin) {
             p.fill(at(4.5, 49.5, 6., 6.), 2., Color::hex(0xe7beff));
             p.fill(at(47.3, 49.8, 5.4, 5.4), Corner::Capsule, Color::WHITE);
             p.fill(at(78., 51.8, 15., 1.4), 1., line);
+            if skin == Skin::GlassGif {
+                p.fill(at(80., 12., 14., 6.), Corner::Capsule, Color::hex(0xc0adff).fade(0.9));
+            }
         }
     }
 }
@@ -96,6 +105,7 @@ pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
         let what = match skin {
             Skin::Spotify => tr("Looks like the desktop app. Lightest on the GPU."),
             Skin::Glass => tr("Blurred glass over the artwork."),
+            Skin::GlassGif => tr("Liquid Glass with a custom animated GIF or image background."),
             Skin::Apple => tr("Looks like Music on a Mac."),
         };
         let (r, h) = hit_line(ui, ("skin", n), b, name);
@@ -174,6 +184,9 @@ impl Desk {
         }
         // Only one of the two keeps blurred covers.
         self.art.clear(ctx);
+        if skin != Skin::GlassGif {
+            self.gif_bg.release_gpu(ctx);
+        }
         ctx.close_popups();
         // The page this was chosen on would vanish under them.
         if self.v.pane == Pane::Lyrics {
